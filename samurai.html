@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>水果武士 - 真・滑動斬擊版</title>
+    <style>
+        /* --- CSS 東方武士風格 --- */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(to bottom, #1d1b10, #3e321e, #1a1a1a); 
+            color: #fff; margin: 0; padding: 15px;
+            display: flex; justify-content: center; align-items: center;
+            height: 100vh; box-sizing: border-box; overflow: hidden;
+            /* 強制禁止反白與預設觸控行為，確保滑動順暢 */
+            -webkit-user-select: none; user-select: none; touch-action: none;
+        }
+
+        #game-container {
+            width: 100%; max-width: 650px; height: 100%; max-height: 900px;
+            background-color: rgba(0, 0, 0, 0.7); border-radius: 20px;
+            padding: 10px; box-sizing: border-box;
+            box-shadow: 0 0 40px rgba(255, 215, 0, 0.2);
+            display: flex; flex-direction: column; align-items: center;
+            border: 4px solid #b71c1c; position: relative;
+        }
+
+        /* 漏掉因數時的畫面紅光警告 */
+        .miss-flash {
+            box-shadow: inset 0 0 50px rgba(255, 0, 0, 0.7) !important;
+            animation: screenShake 0.3s;
+        }
+        @keyframes screenShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+
+        /* --- 頂部能量與機庫條 --- */
+        #top-bar {
+            width: 100%; display: flex; justify-content: space-between; align-items: center;
+            background-color: rgba(255, 255, 255, 0.1); border-radius: 10px; padding: 10px 15px;
+            box-sizing: border-box; margin-bottom: 10px; flex-shrink: 0;
+        }
+        .energy-section { display: flex; flex-direction: column; gap: 5px; flex: 1; margin-right: 15px;}
+        .energy-text { font-size: 1rem; font-weight: bold; color: #ffeb3b; }
+        .progress-bg { width: 100%; height: 12px; background-color: #333; border-radius: 6px; overflow: hidden; border: 1px solid #666;}
+        .progress-fill { height: 100%; background: linear-gradient(90deg, #ff9800, #ffeb3b); width: 0%; transition: width 0.3s ease-out; box-shadow: 0 0 10px #ffeb3b;}
+        
+        .btn-garage {
+            background-color: #f44336; color: white; border: none; padding: 8px 12px;
+            font-size: 1rem; font-weight: bold; border-radius: 8px; cursor: pointer;
+            box-shadow: 0 4px 0 #b71c1c; transition: 0.1s;
+        }
+        .btn-garage:active { transform: translateY(4px); box-shadow: 0 0 0 #b71c1c; }
+
+        /* 任務看板 */
+        #mission-board {
+            background-color: rgba(0, 0, 0, 0.5); border: 2px solid #ff9800;
+            border-radius: 12px; padding: 10px; width: 100%; text-align: center;
+            box-sizing: border-box; margin-bottom: 5px; flex-shrink: 0; position: relative;
+        }
+        .mission-title { font-size: 1.2rem; color: #ffcc80; margin-bottom: 5px;}
+        .target-number { font-size: 2.8rem; font-weight: bold; color: #ffeb3b; text-shadow: 0 0 15px #ff9800; margin: 0;}
+        #btn-random { position: absolute; top: 10px; right: 10px; background: none; color: #aaa; border: 1px solid #aaa; padding: 5px 10px; border-radius: 5px; cursor: pointer; }
+
+        #radar-msg { font-size: 1.2rem; font-weight: bold; color: #ffeb3b; text-align: center; min-height: 30px; margin-bottom: 5px; }
+
+        /* --- 遊戲核心區 (水果掉落區) --- */
+        #game-stage {
+            width: 100%; flex: 1; background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><circle cx="50" cy="50" r="1" fill="rgba(255,215,0,0.1)"/></svg>');
+            border: 2px dashed #ff9800; border-radius: 12px; padding: 10px; box-sizing: border-box;
+            margin-bottom: 10px; overflow: hidden; position: relative;
+            /* 非常重要：確保這個區塊能接收滑動事件 */
+            touch-action: none; cursor: crosshair;
+        }
+
+        /* 劍氣特效 Canvas (改為不可點擊，讓事件穿透到 game-stage) */
+        #slash-canvas {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 50;
+        }
+
+        /* 水果主體 (改為不可被單獨點擊，純粹由座標判斷) */
+        .fruit {
+            position: absolute; display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            z-index: 10; pointer-events: none; /* 讓滑動軌跡順暢通過 */
+        }
+
+        .fruit-body {
+            position: relative; transition: all 0.3s ease-out;
+            display: flex; align-items: center; justify-content: center;
+        }
+
+        .fruit-icon { font-size: 4rem; filter: drop-shadow(0 4px 4px rgba(0,0,0,0.5)); }
+        
+        .fruit-number {
+            background-color: #000; color: #fff; border-radius: 50%;
+            width: 35px; height: 35px; display: flex; justify-content: center; align-items: center;
+            font-size: 1.3rem; font-weight: bold; position: absolute; bottom: -5px; right: -5px;
+            box-shadow: 0 0 10px rgba(255,255,255,0.5); border: 2px solid #fff; font-family: monospace;
+            z-index: 3; transition: opacity 0.3s;
+        }
+
+        /* --- 斬擊特效 --- */
+        .fruit.sliced .fruit-number { opacity: 0; }
+        .fruit.sliced .fruit-icon { animation: squash 0.2s ease-out forwards; }
+        
+        .fruit-half {
+            position: absolute; font-size: 4rem; opacity: 0; transition: all 0.5s ease-out;
+            filter: drop-shadow(0 4px 4px rgba(0,0,0,0.5));
+        }
+        .fruit.sliced .fruit-half { opacity: 1; }
+        .fruit.sliced .fruit-half.left { transform: translate(-40px, 20px) rotate(-45deg); }
+        .fruit.sliced .fruit-half.right { transform: translate(40px, 20px) rotate(45deg); }
+
+        .fruit.wrong { animation: shieldBounce 0.4s ease-out; }
+        .fruit.wrong .fruit-number { border-color: #f44336; color: #f44336; box-shadow: 0 0 15px #f44336; }
+
+        @keyframes squash { 0% { transform: scale(1); } 50% { transform: scale(1.2, 0.8); } 100% { transform: scale(0); opacity: 0; } }
+        @keyframes shieldBounce { 0% { transform: scale(1); } 50% { transform: scale(1.2); } 100% { transform: scale(1); } }
+
+        .juice { position: absolute; width: 10px; height: 10px; border-radius: 50%; pointer-events: none; z-index: 50; }
+
+        /* 貨艙 */
+        #cargo-hold {
+            width: 100%; background-color: rgba(255, 255, 255, 0.1); border: 2px solid #aaa;
+            border-radius: 12px; padding: 10px; box-sizing: border-box; text-align: center; flex-shrink: 0; min-height: 80px;
+        }
+        .cargo-title { font-size: 1.1rem; color: #ccc; margin-bottom: 8px;}
+        #factor-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+        .factor-item { background-color: #ffeb3b; color: #000; border-radius: 5px; padding: 3px 10px; font-size: 1.4rem; font-weight: bold; font-family: monospace; box-shadow: 0 0 8px #ffeb3b; animation: slideIn 0.3s ease-out; }
+        @keyframes slideIn { 0% { transform: translateY(-10px); opacity: 0; } 100% { transform: translateY(0); opacity: 1; } }
+
+        /* 覆蓋層 */
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background-color: rgba(0,0,0,0.95); z-index: 100;
+            display: none; flex-direction: column; justify-content: center; align-items: center; border-radius: 15px; padding: 20px; box-sizing: border-box;
+        }
+        
+        .ship-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 15px; margin-top: 20px; width: 100%;}
+        .ship-card {
+            background-color: rgba(255,255,255,0.1); border: 2px solid #444; border-radius: 12px;
+            padding: 15px; text-align: center; width: 120px; cursor: pointer; transition: 0.2s;
+        }
+        .ship-card.unlocked { border-color: #ffeb3b; box-shadow: 0 0 10px rgba(255,235,59,0.3); }
+        .ship-card.unlocked:hover { transform: scale(1.05); background-color: rgba(255,235,59,0.1); }
+        .ship-card.active { border-color: #f44336; box-shadow: 0 0 15px #f44336; background-color: rgba(244,67,54,0.2); }
+        .ship-icon { font-size: 3.5rem; margin-bottom: 10px; filter: drop-shadow(0 0 10px #e040fb);}
+        .ship-name { font-size: 1rem; font-weight: bold; color: #fff; margin-bottom: 5px;}
+        .ship-req { font-size: 0.8rem; color: #aaa; }
+        .ship-req.met { color: #ffeb3b; }
+
+        .btn-close { margin-top: 30px; padding: 10px 20px; background: #555; color: white; border: none; border-radius: 8px; font-size: 1.2rem; cursor: pointer; }
+
+        .celeb-title { font-size: 3.2rem; color: #ffeb3b; font-weight: bold; animation: pulse 1s infinite; text-align: center; margin-bottom: 10px; text-shadow: 0 0 20px #ffeb3b;}
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="garage-overlay" class="overlay">
+            <h2 style="color: #ffeb3b; margin: 0; font-size: 2rem;">🛠️ 武士機庫</h2>
+            <div style="color: #aaa; margin-top: 5px;">斬擊因數水果收集星星，解鎖艦隊！</div>
+            <div class="ship-grid" id="ship-grid"></div>
+            <button class="btn-close" onclick="closeGarage()">關閉機庫</button>
+        </div>
+
+        <div id="celebration-overlay" class="overlay">
+            <div style="font-size: 6rem; margin-bottom: 10px;">🍉🗡️✨</div>
+            <div class="celeb-title">修行完成！</div>
+            <h2 style="color: #ffcc80; font-family: monospace; text-align: center;">你精準斬擊了所有因數水果！</h2>
+            <button onclick="generateMission()" style="padding: 15px 30px; font-size: 1.5rem; background-color: #ffeb3b; color: #000; border: none; border-radius: 50px; font-weight: bold; cursor: pointer; margin-top: 20px; box-shadow: 0 5px 0 #ff9800;">🎲 下一個挑戰</button>
+        </div>
+
+        <div id="unlock-overlay" class="overlay" style="background-color: rgba(183, 28, 28, 0.95);">
+            <div style="font-size: 6rem; animation: pulse 1s infinite;" id="unlock-icon">🦄🚀</div>
+            <div style="font-size: 2.3rem; color: white; font-weight: bold; margin-top: 10px;">新艦隊解鎖！</div>
+            <div id="unlock-name" style="font-size: 1.5rem; color: #ffeb3b; margin: 10px 0 20px 0;">獨角獸探險號</div>
+            <button onclick="closeUnlock()" style="padding: 10px 30px; font-size: 1.2rem; background: white; color: #b71c1c; border: none; border-radius: 20px; font-weight: bold; cursor: pointer;">收到！武士！</button>
+        </div>
+
+        <div id="top-bar">
+            <div class="energy-section">
+                <div class="energy-text" id="energy-text">🌟 星星: 0</div>
+                <div class="progress-bg"><div class="progress-fill" id="energy-fill"></div></div>
+            </div>
+            <button class="btn-garage" onclick="openGarage()">🛠️ 艦隊機庫</button>
+        </div>
+
+        <div id="mission-board">
+            <button id="btn-random" onclick="generateMission()">換題目</button>
+            <div class="mission-title">📡 雷達目標：斬擊下方數字的「因數水果」</div>
+            <div class="target-number" id="target-number">24</div>
+        </div>
+
+        <div id="radar-msg">請在畫面中滑動手指或拖曳滑鼠來斬擊！</div>
+
+        <div id="game-stage">
+            <canvas id="slash-canvas"></canvas>
+            </div>
+
+        <div id="cargo-hold">
+            <div class="cargo-title">📦 修行戰利品 (已找出的因數)</div>
+            <div id="factor-list"></div>
+        </div>
+    </div>
+
+    <script>
+        // --- 存檔與艦隊資料庫 ---
+        const shipsData = [
+            { id: 0, icon: '🚀', cost: 0, name: '新手武士號' },
+            { id: 1, icon: '🦄🚀', cost: 10, name: '獨角獸探險號' },
+            { id: 2, icon: '🧜‍♀️🌌', cost: 25, name: '人魚星海號' },
+            { id: 3, icon: '🧙‍♂️🛰️', cost: 50, name: '法師奧秘號' }
+        ];
+
+        let saveData = { energy: 0, currentShip: 0, unlocked: [0] };
+
+        function loadSave() {
+            try {
+                const stored = localStorage.getItem('SamuraiMathSaveV2');
+                if (stored) {
+                    const parsed = JSON.parse(stored);
+                    if (parsed.energy !== undefined) saveData = parsed;
+                }
+            } catch(e) {}
+            updateEnergyUI();
+        }
+
+        function saveProgress() {
+            localStorage.setItem('SamuraiMathSaveV2', JSON.stringify(saveData));
+            updateEnergyUI();
+        }
+
+        // --- 狀態變數與遊戲設定 ---
+        let currentTarget = 24; 
+        let realFactors = []; 
+        let collectedFactors = []; 
+        let isGameRunning = false;
+        let gameTimer = null; 
+        let fallingFruits = []; 
+
+        const FALL_SPEED_BASE = 1.8; // 稍微加快掉落速度
+        const SPAWN_INTERVAL = 1500; 
+
+        const fruits = [
+            { icon: '🍎', name: 'apple', juice: '#f44336' },
+            { icon: '🍊', name: 'orange', juice: '#ff9800' },
+            { icon: '🍇', name: 'grape', juice: '#9c27b0' },
+            { icon: '🍉', name: 'watermelon', juice: '#e53935' },
+            { icon: '🥝', name: 'kiwi', juice: '#8bc34a' }
+        ];
+
+        const targetNumberEl = document.getElementById('target-number');
+        const radarMsg = document.getElementById('radar-msg');
+        const stage = document.getElementById('game-stage');
+        const factorList = document.getElementById('factor-list');
+        const celebrationOverlay = document.getElementById('celebration-overlay');
+        const slashCanvas = document.getElementById('slash-canvas');
+        const slashCtx = slashCanvas.getContext('2d');
+
+        function resizeCanvas() {
+            const rect = stage.getBoundingClientRect();
+            slashCanvas.width = rect.width;
+            slashCanvas.height = rect.height;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        setTimeout(resizeCanvas, 100); 
+
+        // --- 音效引擎 ---
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        let audioCtx;
+        function playSound(type) {
+            if (!audioCtx) audioCtx = new AudioContext();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            
+            if (type === 'slash') {
+                osc.type = 'sawtooth'; osc.frequency.setValueAtTime(1000, audioCtx.currentTime); 
+                osc.frequency.exponentialRampToValueAtTime(300, audioCtx.currentTime + 0.1); 
+                gain.gain.setValueAtTime(0.2, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1); 
+                osc.start(audioCtx.currentTime); osc.stop(audioCtx.currentTime + 0.1);
+            } else if (type === 'slice') {
+                osc.type = 'square'; osc.frequency.setValueAtTime(500, audioCtx.currentTime); 
+                osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.15); 
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15); 
+                osc.start(audioCtx.currentTime); osc.stop(audioCtx.currentTime + 0.15);
+            } else if (type === 'shield') {
+                osc.type = 'sine'; osc.frequency.setValueAtTime(300, audioCtx.currentTime); 
+                osc.frequency.linearRampToValueAtTime(600, audioCtx.currentTime + 0.2); 
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.2); 
+                osc.start(audioCtx.currentTime); osc.stop(audioCtx.currentTime + 0.2);
+            } else if (type === 'miss') {
+                osc.type = 'square'; osc.frequency.setValueAtTime(150, audioCtx.currentTime); 
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4); 
+                osc.start(audioCtx.currentTime); osc.stop(audioCtx.currentTime + 0.4);
+            } else if (type === 'star') {
+                osc.type = 'sine'; osc.frequency.setValueAtTime(1200, audioCtx.currentTime); 
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3); 
+                osc.start(audioCtx.currentTime); osc.stop(audioCtx.currentTime + 0.3);
+            } else if (type === 'win') {
+                osc.type = 'triangle'; osc.frequency.setValueAtTime(400, audioCtx.currentTime); 
+                osc.frequency.linearRampToValueAtTime(800, audioCtx.currentTime + 0.3); 
+                osc.frequency.linearRampToValueAtTime(1200, audioCtx.currentTime + 0.6); 
+                gain.gain.setValueAtTime(0.3, audioCtx.currentTime); gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.8); 
+                osc.start(audioCtx.currentTime); osc.stop(audioCtx.currentTime + 0.8);
+            }
+        }
+
+        // --- 劍氣斬擊與碰撞偵測 (全修復版) ---
+        let points = []; let isDrawing = false;
+        
+        function getPos(e) { 
+            const rect = stage.getBoundingClientRect(); 
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX; 
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY; 
+            return { x: clientX - rect.left, y: clientY - rect.top, cx: clientX, cy: clientY }; 
+        }
+
+        function startSlash(e) { 
+            e.preventDefault(); // 防止平板畫面被下拉
+            isDrawing = true; 
+            points = []; 
+            playSound('slash'); 
+            moveSlash(e); // 讓點擊的瞬間也有判定
+        }
+
+        function moveSlash(e) { 
+            if (!isDrawing) return; 
+            e.preventDefault(); 
+            
+            const pos = getPos(e);
+            points.push(pos); 
+            if (points.length > 8) points.shift(); // 保持劍氣尾巴長度
+            drawSlash(); 
+            checkCollision(pos.cx, pos.cy); // 傳入螢幕絕對座標做碰撞判定
+        }
+
+        function endSlash() { 
+            isDrawing = false; points = []; 
+            slashCtx.clearRect(0, 0, slashCanvas.width, slashCanvas.height); 
+        }
+
+        function drawSlash() {
+            slashCtx.clearRect(0, 0, slashCanvas.width, slashCanvas.height);
+            if (points.length < 2) return;
+            slashCtx.beginPath();
+            slashCtx.moveTo(points[0].x, points[0].y);
+            for (let i = 1; i < points.length; i++) {
+                slashCtx.lineTo(points[i].x, points[i].y);
+            }
+            slashCtx.strokeStyle = "white"; slashCtx.lineWidth = 6; slashCtx.lineCap = "round"; slashCtx.stroke();
+            slashCtx.strokeStyle = "rgba(0, 229, 255, 0.6)"; slashCtx.lineWidth = 14; slashCtx.stroke();
+        }
+
+        // 將事件掛在 game-stage 上，確保能接收所有滑動
+        stage.addEventListener('mousedown', startSlash); 
+        stage.addEventListener('mousemove', moveSlash); 
+        window.addEventListener('mouseup', endSlash); // 釋放時若在框外也要取消
+        
+        stage.addEventListener('touchstart', startSlash, {passive: false}); 
+        stage.addEventListener('touchmove', moveSlash, {passive: false}); 
+        window.addEventListener('touchend', endSlash);
+
+        // 碰撞判定邏輯 (追蹤游標是否經過水果)
+        function checkCollision(clientX, clientY) {
+            for (let i = fallingFruits.length - 1; i >= 0; i--) {
+                let fruitObj = fallingFruits[i];
+                if (fruitObj.isProcessed) continue;
+
+                // 取得水果在螢幕上的真實位置
+                let fruitRect = fruitObj.element.getBoundingClientRect();
+                let padding = 15; // 判定寬容度，讓小朋友比較好切
+
+                if (clientX >= fruitRect.left - padding && clientX <= fruitRect.right + padding &&
+                    clientY >= fruitRect.top - padding && clientY <= fruitRect.bottom + padding) {
+                    processShot(fruitObj);
+                }
+            }
+        }
+
+        // --- 特效處理 ---
+        function createJuice(x, y, color) {
+            for(let i=0; i<12; i++) {
+                const juice = document.createElement('div'); juice.className = 'juice'; juice.style.backgroundColor = color;
+                document.body.appendChild(juice);
+                const angle = Math.random() * Math.PI * 2; const velocity = 20 + Math.random() * 40;
+                const tx = x + Math.cos(angle) * velocity; const ty = y + Math.sin(angle) * velocity;
+                juice.style.left = x + 'px'; juice.style.top = y + 'px';
+                setTimeout(() => { juice.style.transform = `translate(${tx - x}px, ${ty - y}px) scale(0)`; juice.style.transition = 'all 0.4s ease-out'; }, 10);
+                setTimeout(() => juice.remove(), 400);
+            }
+        }
+
+        function flyStarToBar(startX, startY) {
+            const star = document.createElement('div'); star.innerText = '🌟';
+            star.style.position = 'fixed'; star.style.fontSize = '2.5rem'; star.style.zIndex = '1000';
+            star.style.left = startX + 'px'; star.style.top = startY + 'px';
+            star.style.transition = 'transform 0.8s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.8s';
+            star.style.filter = 'drop-shadow(0 0 10px #ffeb3b)'; document.body.appendChild(star);
+
+            const targetRect = document.getElementById('energy-text').getBoundingClientRect();
+            setTimeout(() => { star.style.transform = `translate(${targetRect.left - startX}px, ${targetRect.top - startY}px) scale(0.5) rotate(360deg)`; star.style.opacity = '0'; }, 10);
+            setTimeout(() => { star.remove(); playSound('star'); saveData.energy += 1; saveProgress(); }, 800);
+        }
+
+        // --- 遊戲邏輯與水果掉落 ---
+        function processShot(fruitObj) {
+            if (fruitObj.isProcessed) return;
+            const num = fruitObj.number;
+            const element = fruitObj.element;
+            
+            if (realFactors.includes(num)) {
+                // 🎯 斬對了！
+                fruitObj.isProcessed = true; playSound('slice');
+                element.classList.add('sliced');
+                
+                const rect = element.getBoundingClientRect();
+                createJuice(rect.left + rect.width/2, rect.top + rect.height/2, fruitObj.juiceColor);
+                flyStarToBar(rect.left + rect.width/2, rect.top + rect.height/2);
+
+                if (!collectedFactors.includes(num)) {
+                    collectedFactors.push(num); collectedFactors.sort((a, b) => a - b); renderCargo();
+                }
+
+                radarMsg.innerHTML = `💥 斬擊！<span style="color:#ffeb3b;">${num} 是因數！🌟</span>`;
+                if (collectedFactors.length === realFactors.length) gameOver('win');
+
+            } else {
+                // ❌ 斬錯了
+                fruitObj.isProcessed = true; // 斬錯也讓它失效，避免重複發出彈開聲
+                element.classList.remove('wrong'); void element.offsetWidth; element.classList.add('wrong');
+                radarMsg.innerHTML = `🛡️ 彈開！<span style="color:#ff5252;">${num} 會有餘數！</span>`;
+                playSound('shield');
+            }
+        }
+
+        function handleMiss(fruitObj) {
+            if (fruitObj.isProcessed) return;
+            const num = fruitObj.number;
+            if (realFactors.includes(num)) {
+                // ⚠️ 漏掉因數
+                document.getElementById('game-container').classList.add('miss-flash');
+                radarMsg.innerHTML = `⚠️ <span style="color:#ff1744;">糟糕！武士把因數 ${num} 漏掉了！</span>`;
+                playSound('miss');
+                setTimeout(() => document.getElementById('game-container').classList.remove('miss-flash'), 300);
+            }
+            fruitObj.isProcessed = true; 
+        }
+
+        function spawnFruit() {
+            if (!isGameRunning) return;
+            let chosenNum; let currentUncollected = realFactors.filter(f => !collectedFactors.includes(f));
+            
+            // 70% 機率出正確因數，確保節奏緊湊
+            if (Math.random() < 0.7 && currentUncollected.length > 0) {
+                chosenNum = currentUncollected[Math.floor(Math.random() * currentUncollected.length)];
+            } else {
+                let maxDist = Math.max(currentTarget, 20);
+                chosenNum = Math.floor(Math.random() * (maxDist - 1)) + 2;
+                if (realFactors.includes(chosenNum)) chosenNum = Math.floor(Math.random() * 5) + 61; 
+            }
+
+            const fruitData = fruits[Math.floor(Math.random() * fruits.length)];
+            const fruitEl = document.createElement('div'); fruitEl.className = 'fruit';
+            fruitEl.innerHTML = `
+                <div class="fruit-body">
+                    <div class="fruit-icon">${fruitData.icon}</div>
+                    <div class="fruit-number">${chosenNum}</div>
+                    <div class="fruit-half left">${fruitData.icon}</div><div class="fruit-half right">${fruitData.icon}</div>
+                </div>`;
+
+            const randomX = Math.random() * (slashCanvas.width - 80) + 10;
+            const randomScale = 0.9 + Math.random() * 0.2;
+            fruitEl.style.left = randomX + 'px'; fruitEl.style.top = '-90px'; fruitEl.style.transform = `scale(${randomScale})`;
+            stage.appendChild(fruitEl);
+
+            fallingFruits.push({ id: Date.now(), element: fruitEl, number: chosenNum, juiceColor: fruitData.juice, posY: -90, speed: FALL_SPEED_BASE * (1 + Math.random() * 0.4), isProcessed: false });
+        }
+
+        function gameLoop() {
+            if (!isGameRunning) return;
+            const stageHeight = slashCanvas.height;
+            for (let i = fallingFruits.length - 1; i >= 0; i--) {
+                const fruit = fallingFruits[i];
+                if (fruit.element.classList.contains('sliced')) continue; 
+
+                fruit.posY += fruit.speed;
+                fruit.element.style.top = fruit.posY + 'px';
+
+                if (fruit.posY > stageHeight) {
+                    handleMiss(fruit);
+                    fruit.element.remove();
+                    fallingFruits.splice(i, 1);
+                }
+            }
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- 產生任務與開始 ---
+        window.generateMission = function() {
+            celebrationOverlay.style.display = 'none'; stopGame();
+
+            currentTarget = Math.floor(Math.random() * 40) + 6; 
+            realFactors = []; collectedFactors = [];
+            for (let i = 1; i <= currentTarget; i++) { if (currentTarget % i === 0) realFactors.push(i); }
+
+            targetNumberEl.innerText = currentTarget;
+            radarMsg.innerText = "因數水果正在掉落！請在螢幕上滑動斬擊！";
+            radarMsg.style.color = "#ffeb3b";
+            factorList.innerHTML = '';
+            
+            stage.querySelectorAll('.fruit').forEach(f => f.remove()); fallingFruits = [];
+            startGame();
+        }
+
+        function startGame() {
+            isGameRunning = true; resizeCanvas();
+            gameTimer = setInterval(spawnFruit, SPAWN_INTERVAL);
+            requestAnimationFrame(gameLoop);
+        }
+
+        function stopGame() { isGameRunning = false; clearInterval(gameTimer); }
+
+        function gameOver(result) {
+            stopGame();
+            if (result === 'win') { setTimeout(() => { playSound('win'); celebrationOverlay.style.display = 'flex'; }, 1000); }
+        }
+
+        function renderCargo() {
+            factorList.innerHTML = '';
+            collectedFactors.forEach(factor => {
+                const item = document.createElement('div'); item.className = 'factor-item'; item.innerText = factor; factorList.appendChild(item);
+            });
+        }
+
+        // --- 機庫 ---
+        function updateEnergyUI() {
+            let nextTarget = shipsData[shipsData.length - 1].cost;
+            for (let ship of shipsData) { if (ship.cost > saveData.energy) { nextTarget = ship.cost; break; } }
+            document.getElementById('energy-text').innerText = `🌟 星星: ${saveData.energy} / ${nextTarget}`;
+            const percentage = Math.min(100, (saveData.energy / nextTarget) * 100);
+            document.getElementById('energy-fill').style.width = percentage + '%';
+            checkUnlocks();
+        }
+
+        function checkUnlocks() {
+            for (let ship of shipsData) {
+                if (saveData.energy >= ship.cost && !saveData.unlocked.includes(ship.id)) {
+                    saveData.unlocked.push(ship.id); saveProgress(); showUnlockScreen(ship);
+                }
+            }
+        }
+
+        function showUnlockScreen(ship) {
+            playSound('win');
+            document.getElementById('unlock-icon').innerText = ship.icon; document.getElementById('unlock-name').innerText = ship.name;
+            document.getElementById('unlock-overlay').style.display = 'flex';
+        }
+        window.closeUnlock = () => document.getElementById('unlock-overlay').style.display = 'none';
+
+        window.openGarage = function() {
+            stopGame();
+            const grid = document.getElementById('ship-grid'); grid.innerHTML = '';
+            shipsData.forEach(ship => {
+                const card = document.createElement('div');
+                const isUnlocked = saveData.unlocked.includes(ship.id); const isActive = saveData.currentShip === ship.id;
+                card.className = `ship-card ${isUnlocked ? 'unlocked' : ''} ${isActive ? 'active' : ''}`;
+                
+                let reqHtml = isUnlocked ? `<div class="ship-req met">已解鎖</div>` : `<div class="ship-req">🔒 需 ${ship.cost} 星星</div>`;
+                if(isActive) reqHtml = `<div class="ship-req met">裝備中</div>`;
+
+                card.innerHTML = `<div class="ship-icon">${ship.icon}</div><div class="ship-name">${ship.name}</div>${reqHtml}`;
+                if(isUnlocked && !isActive) { card.onclick = () => { saveData.currentShip = ship.id; saveProgress(); openGarage(); }; }
+                grid.appendChild(card);
+            });
+            document.getElementById('garage-overlay').style.display = 'flex';
+        }
+        window.closeGarage = () => { document.getElementById('garage-overlay').style.display = 'none'; startGame(); }
+
+        loadSave(); generateMission();
+
+    </script>
+</body>
+</html>
